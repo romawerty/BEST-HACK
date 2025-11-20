@@ -34,19 +34,6 @@ docker-compose up --build
 
 Сервис будет доступен по адресу: http://localhost:8000
 
-### 2. Запуск вручную (без Docker)
-
-```bash
-# Установка зависимостей
-pip install -r requirements.txt
-
-# Установка системных зависимостей (для Linux)
-# sudo apt-get install libosmium2-dev osmium-tool
-
-# Запуск сервиса
-uvicorn api:app --host 0.0.0.0 --port 8000
-```
-
 ## API Endpoints
 
 ### GET /health
@@ -67,7 +54,7 @@ uvicorn api:app --host 0.0.0.0 --port 8000
 **Запрос:**
 ```json
 {
-  "pbf_path": "/app/data/moscow.osm.pbf"
+  "pbf_path": "/BEST_HACK/data/open_street_map_data.osm.pbf"
 }
 ```
 
@@ -82,18 +69,18 @@ uvicorn api:app --host 0.0.0.0 --port 8000
   "status": "success",
   "message": "PBF файл успешно загружен",
   "records_loaded": 1234567,
-  "pbf_path": "/app/data/moscow.osm.pbf"
+  "pbf_path": "/BEST_HACK/data/open_street_map_data.osm.pbf"
 }
 ```
 
 ### POST /geocode
 
-Геокодирует адрес и возвращает топ-K результатов.
+Геокодирует адрес и возвращает топ-K результатов. А также можно нажать на блоки с выданными ответами и увидеть метку объекта на карте.
 
 **Запрос:**
 ```json
 {
-  "query": "улица Ленина, 5",
+  "query": "улица Ботаническая, 10",
   "top_k": 5
 }
 ```
@@ -101,7 +88,7 @@ uvicorn api:app --host 0.0.0.0 --port 8000
 **Ответ:**
 ```json
 {
-  "query": "улица Ленина, 5",
+  "query": "улица Ботаническая, 10",
   "results": [
     {
       "address": "...",
@@ -118,47 +105,18 @@ uvicorn api:app --host 0.0.0.0 --port 8000
 
 ### Переменные окружения
 
-- `PBF_PATH` - путь к PBF файлу (по умолчанию: `/app/data/file.osm.pbf`)
+- `PBF_PATH` - путь к PBF файлу (по умолчанию: `/BEST_HACK/data/open_street_map_data.osm.pbf`)
 
 ### Docker Compose
 
 В файле `docker-compose.yml` можно изменить:
 - Порт сервиса (по умолчанию: `8000`)
 - Путь к PBF файлу через переменную `PBF_PATH`
-- Путь монтирования данных (по умолчанию: `./data:/app/data`)
+- Путь монтирования данных (по умолчанию: `./data:/BEST_HACK/data`)
 
 ## Автоматическая загрузка
 
 При старте контейнера, если переменная окружения `PBF_PATH` указана и файл существует, сервис автоматически загрузит PBF файл. В противном случае используйте endpoint `/load` для ручной загрузки.
-
-## Разработка
-
-### Локальная разработка
-
-```bash
-# Установка зависимостей
-pip install -r requirements.txt
-
-# Запуск в режиме разработки с автоперезагрузкой
-uvicorn api:app --host 0.0.0.0 --port 8000 --reload
-```
-
-### Тестирование API
-
-```bash
-# Проверка здоровья
-curl http://localhost:8000/health
-
-# Загрузка PBF файла
-curl -X POST http://localhost:8000/load \
-  -H "Content-Type: application/json" \
-  -d '{"pbf_path": "/app/data/moscow.osm.pbf"}'
-
-# Геокодирование
-curl -X POST http://localhost:8000/geocode \
-  -H "Content-Type: application/json" \
-  -d '{"query": "улица Ленина, 5", "top_k": 5}'
-```
 
 ## Производительность
 

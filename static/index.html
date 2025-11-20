@@ -547,46 +547,27 @@
         </div>
 
         <!-- Карточка загрузки данных -->
-        <div class="card" id="loadCard">
+        <div class="card" id="loadCard" style="display: none;">
             <h2 style="color: var(--text-primary); margin-bottom: 20px; text-shadow: 1px 1px 3px var(--shadow);">
-                📁 Загрузка данных
+                📁 Загрузка данных из PBF файла
             </h2>
             <div id="loadStatus" class="status"></div>
             <form id="loadForm">
-                <div id="dbFields">
-                    <div class="form-group">
-                        <label for="dbHost">Хост БД:</label>
-                        <input type="text" id="dbHost" name="dbHost" placeholder="91.240.87.125">
-                    </div>
-                    <div class="form-group">
-                        <label for="dbPort">Порт:</label>
-                        <input type="number" id="dbPort" name="dbPort" placeholder="5432">
-                    </div>
-                    <div class="form-group">
-                        <label for="dbName">База данных:</label>
-                        <input type="text" id="dbName" name="dbName" placeholder="gisdata">
-                    </div>
-                    <div class="form-group">
-                        <label for="dbUser">Пользователь:</label>
-                        <input type="text" id="dbUser" name="dbUser" placeholder="postgres">
-                    </div>
-                    <div class="form-group">
-                        <label for="dbPassword">Пароль:</label>
-                        <input type="password" id="dbPassword" name="dbPassword" placeholder="Введите пароль">
-                    </div>
-                    <div class="form-group">
-                        <label for="dbTable">Таблица:</label>
-                        <input type="text" id="dbTable" name="dbTable" placeholder="re_data">
-                    </div>
+                <div class="form-group">
+                    <label for="pbfPath">Путь к .osm.pbf файлу:</label>
+                    <input type="text" id="pbfPath" name="pbfPath" placeholder="/app/data/open_street_map_data.osm.pbf">
+                    <small style="color: var(--text-muted); font-size: 12px; margin-top: 4px; display: block;">
+                        По умолчанию: /app/data/open_street_map_data.osm.pbf
+                    </small>
                 </div>
                 
                 <button type="submit" class="btn btn-secondary" id="loadBtn">
-                    Загрузить данные
+                    Загрузить данные из PBF
                 </button>
             </form>
             <div class="loading" id="loadLoading" style="display: none;">
                 <div class="spinner"></div>
-                <p>Загрузка данных... Это может занять несколько минут</p>
+                <p>Загрузка данных из PBF файла... Это может занять несколько минут</p>
             </div>
         </div>
 
@@ -597,7 +578,7 @@
                 <div class="form-group">
                     <label for="address">Адрес для поиска:</label>
                     <input type="text" id="address" name="address" 
-                           placeholder="Например: улица Ленина, 5" required>
+                           placeholder="Например: улица Ботаническая, 10" required>
                 </div>
                 
                 <div class="form-group">
@@ -755,13 +736,11 @@
             
             let requestBody = {};
             
-            // Используем значения из полей или дефолтные значения (если поля пустые)
-            requestBody.db_host = document.getElementById('dbHost').value || '91.240.87.125';
-            requestBody.db_port = parseInt(document.getElementById('dbPort').value) || 5432;
-            requestBody.db_name = document.getElementById('dbName').value || 'gisdata';
-            requestBody.db_user = document.getElementById('dbUser').value || 'postgres';
-            requestBody.db_password = document.getElementById('dbPassword').value || 'rBClHtUqnhHWeeBKZvmyoUNWEklidxLm';
-            requestBody.db_table = document.getElementById('dbTable').value || 're_data';
+            // Используем путь из поля или пустую строку (сервер использует дефолтный путь)
+            const pbfPath = document.getElementById('pbfPath').value.trim();
+            if (pbfPath) {
+                requestBody.pbf_path = pbfPath;
+            }
 
             loadBtn.disabled = true;
             loadLoading.style.display = 'block';
@@ -782,7 +761,7 @@
                 loadBtn.disabled = false;
 
                 if (response.ok) {
-                    const sourceInfo = `${requestBody.db_host}:${requestBody.db_port}/${requestBody.db_name}.${requestBody.db_table}`;
+                    const sourceInfo = requestBody.pbf_path || '/app/data/open_street_map_data.osm.pbf';
                     
                     showLoadStatus(
                         `✅ Успешно загружено ${data.records_loaded || 0} записей из ${sourceInfo}`,
@@ -846,22 +825,24 @@
                             'Content-Type': 'application/json',
                         },
                         body: JSON.stringify({
-                            query: 'test',
+                            query: 'тест',
                             top_k: 1
                         })
                     })
                     .then(response => {
                         if (response.status === 503) {
-                            showStatus('⚠️ Геокодер не загружен. Загрузите данные выше.', 'info');
+                            showStatus('⚠️ Геокодер не загружен. Дождитесь автоматической загрузки или загрузите вручную выше.', 'info');
+                            document.getElementById('loadCard').style.display = 'block';
                             return response.json().then(() => {});
                         } else {
-                            showStatus('✅ Сервис готов к работе', 'success');
+                            showStatus('✅ Сервис готов к работе. Данные загружены из .osm.pbf файла.', 'success');
                             document.getElementById('loadCard').style.display = 'none';
                             return response.json();
                         }
                     })
                     .catch(() => {
-                        showStatus('⚠️ Геокодер не загружен. Загрузите данные выше.', 'info');
+                        showStatus('⚠️ Геокодер не загружен. Дождитесь автоматической загрузки или загрузите вручную выше.', 'info');
+                        document.getElementById('loadCard').style.display = 'block';
                     });
                 }
             })

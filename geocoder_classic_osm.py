@@ -13,9 +13,134 @@ import re
 import math
 from dataclasses import dataclass, asdict
 from typing import List, Optional, Dict, Any
-
 import pandas as pd
-from sqlalchemy import create_engine
+import osmium
+
+# Утилиты нормализации
+def normalize_text(s: str) -> str:
+    if not isinstance(s, str):
+        return ""
+    return " ".join(s.lower().split())
+
+STREET_TYPE_WORDS = {
+    "улица", "ул", "ул.", "улица.", "проспект", "пр-кт", "просп.", "пр-т",
+    "переулок", "пер", "пер.", "шоссе", "ш.", "ш", "проезд", "пр-д",
+    "площадь", "пл", "пл.", "бульвар", "бул", "бул.", "набережная", "наб", "наб."
+}
+
+def normalize_street_for_matching(s: str) -> str:
+    if not isinstance(s, str):
+        return ""
+    s = s.lower()
+    tokens = re.split(r"\s+", s)
+    tokens = [t for t in tokens if t not in STREET_TYPE_WORDS]
+    return " ".join(tokens)
+
+# OSM Handler для извлечения адресов
+class AddressHandler(osmium.SimpleHandler):
+    def __init__(self, max_rows: Optional[int] = None):
+        super().__init__()
+        self.rows: List[Dict[str, Any]] = []
+        self.max_rows = max_rows
+
+    def _check_limit(self) -> bool:
+        return self.max_rows is not None and len(self.rows) >= self.max_rows
+
+    def _city_is_moscow(self, city: str) -> bool:
+        if not city:
+            return False
+        return "моск" in city.lower()
+
+    def _add_object(self, obj, tags, lon: float, lat: float, obj_type: str):
+        if self._check_limit():
+            return
+
+        street = tags.get("addr:street", "")
+        housenumber = tags.get("addr:housenumber", "")
+        city = tags.get("addr:city", "")
+
+        if not street or not housenumber:
+            return
+
+        if not self._city_is_moscow(city):
+            return
+
+        self.rows.append({
+            "osm_type": obj_type,
+            "osm_id": int(obj.id),
+            "locality": "г. Москва",
+            "street": street,
+            "street_norm": normalize_street_for_matching(street),
+            "number": housenumber,
+            "lon": float(lon),
+            "lat": float(lat),
+            "district": tags.get("addr:district", ""),
+            "suburb": tags.get("addr:suburb", ""),
+            "postcode": tags.get("addr:postcode", ""),
+        })
+
+    def node(self, n):
+        if self._check_limit():
+            return
+        if not n.location.valid():
+            return
+        if "addr:street" in n.tags or "addr:housenumber" in n.tags:
+            self._add_object(n, n.tags, n.location.lon, n.location.lat, "node")
+
+    def way(self, w):
+        if self._check_limit():
+            return
+
+        has_addr = "addr:street" in w.tags or "addr:housenumber" in w.tags
+        if not has_addr and "building" not in w.tags:
+            return
+
+        xs, ys = [], []
+        for nd in w.nodes:
+            if nd.location.valid():
+                xs.append(nd.location.lon)
+                ys.append(nd.location.lat)
+        if not xs:
+            return
+
+        lon = sum(xs) / len(xs)
+        lat = sum(ys) / len(ys)
+        self._add_object(w, w.tags, lon, lat, "way")
+
+# Основная функция загрузки данных
+def load_addresses_from_pbf(pbf_path: str, max_rows: Optional[int] = None) -> pd.DataFrame:
+    handler = AddressHandler(max_rows=max_rows)
+    print(f"Читаем PBF: {pbf_path}")
+    try:
+        handler.apply_file(pbf_path, locations=True)
+    except:
+        print('Добавьте в папку \"data\" датасет с названием \"open_street_map_data.osm.pbf\"')
+    print(f"Извлечено адресных объектов: {len(handler.rows)}")
+
+    if not handler.rows:
+        raise RuntimeError("Не найдено ни одного адресного объекта в Москве.")
+
+    df = pd.DataFrame(handler.rows)
+    df["full_address"] = df["locality"] + ", " + df["street"] + ", " + df["number"]
+    df["full_address_norm"] = df["full_address"].apply(normalize_text)
+
+    # Центры улиц (по нормализованному названию)
+    grouped = df.groupby("street_norm")[["lat", "lon"]].transform("mean")
+    df["street_center_lat"] = grouped["lat"]
+    df["street_center_lon"] = grouped["lon"]
+
+    return df
+
+# Загрузка данных выполняется только при запуске скрипта напрямую, не при импорте
+if __name__ == "__main__":
+    # Загрузка данных
+    df = load_addresses_from_pbf('data/open_street_map_data.osm.pbf')
+
+    # Проверка результата
+    print(f"\nЗагружено {len(df)} записей")
+    print("\nПервые 5 строк:")
+    print(df[['street', 'number', 'lat', 'lon']].head())
+    print(f"\nКолонки: {list(df.columns)}")
 
 
 # ============
@@ -408,26 +533,7 @@ class AddressObject:
 # ЗАГРУЗКА ИЗ БД (re_data)
 # ============
 
-def load_addresses_from_db(
-    host: str = "91.240.87.125",
-    port: int = 5432,
-    database: str = "gisdata",
-    user: str = "postgres",
-    password: str = "rBClHtUqnhHWeeBKZvmyoUNWEklidxLm",
-    table_name: str = "re_data",
-) -> pd.DataFrame:
-    """
-    Загружает адреса из PostgreSQL БД и возвращает DataFrame.
-    Предполагается, что в таблице есть поля:
-      street, number, lat, lon, locality, district, suburb, postcode.
-    """
-    conn_str = f"postgresql://{user}:{password}@{host}:{port}/{database}"
-    engine = create_engine(conn_str)
-
-    try:
-        df = pd.read_sql_query(f"SELECT * FROM {table_name}", engine)
-    finally:
-        engine.dispose()
+def load_addresses_from_db(df):
 
     if df.empty:
         return df
@@ -682,8 +788,7 @@ def main():
     )
     args = parser.parse_args()
 
-    print("Загружаем адреса из БД re_data...")
-    df = load_addresses_from_db()
+    df = load_addresses_from_db(df)
 
     if args.max_rows is not None and not df.empty:
         df = df.head(args.max_rows)

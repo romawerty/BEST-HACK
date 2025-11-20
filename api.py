@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 # Импорт из geocoder_classic_osm.py
 try:
-    from geocoder_classic_osm import load_addresses_from_db, ImprovedGeocoder
+    from geocoder_classic_osm import load_addresses_from_pbf, ImprovedGeocoder
 except ImportError as e:
     logger.error(f"Не удалось импортировать модуль geocoder_classic_osm: {e}")
     raise
@@ -57,12 +57,7 @@ class GeocodeResponse(BaseModel):
 
 class LoadRequest(BaseModel):
     """Модель запроса на загрузку данных"""
-    db_host: Optional[str] = Field(None, description="Хост БД")
-    db_port: Optional[int] = Field(None, description="Порт БД")
-    db_name: Optional[str] = Field(None, description="Имя БД")
-    db_user: Optional[str] = Field(None, description="Пользователь БД")
-    db_password: Optional[str] = Field(None, description="Пароль БД")
-    db_table: Optional[str] = Field(None, description="Имя таблицы в БД")
+    pbf_path: Optional[str] = Field(None, description="Путь к .osm.pbf файлу")
 
 
 class LoadResponse(BaseModel):
@@ -109,49 +104,45 @@ async def health_check():
 @app.post("/load", response_model=LoadResponse)
 async def load_data(request: LoadRequest = LoadRequest()):
     """
-    Загружает данные из PostgreSQL БД и инициализирует геокодер.
+    Загружает данные из .osm.pbf файла и инициализирует геокодер.
     
-    По умолчанию загружает из БД с параметрами из переменных окружения или дефолтными.
+    По умолчанию загружает из /app/data/open_street_map_data.osm.pbf или PBF_PATH из переменных окружения.
     """
     global _geocoder, _dataframe
     
     try:
-        # Загрузка из БД
-        db_host = request.db_host or os.getenv("DB_HOST", "91.240.87.125")
-        db_port = request.db_port or int(os.getenv("DB_PORT", "5432"))
-        db_name = request.db_name or os.getenv("DB_NAME", "gisdata")
-        db_user = request.db_user or os.getenv("DB_USER", "postgres")
-        db_password = request.db_password or os.getenv("DB_PASSWORD", "rBClHtUqnhHWeeBKZvmyoUNWEklidxLm")
-        db_table = request.db_table or os.getenv("DB_TABLE", "re_data")
+        # Определяем путь к PBF файлу
+        default_pbf_path = "/app/data/open_street_map_data.osm.pbf"
+        pbf_path = request.pbf_path or os.getenv("PBF_PATH", default_pbf_path)
         
-        logger.info(f"Начинаем загрузку данных из БД: {db_host}:{db_port}/{db_name}.{db_table}")
+        # Проверяем существование файла
+        if not os.path.exists(pbf_path):
+            raise HTTPException(
+                status_code=404,
+                detail=f"Файл не найден: {pbf_path}. Убедитесь, что файл .osm.pbf существует."
+            )
         
-        _dataframe = load_addresses_from_db(
-            host=db_host,
-            port=db_port,
-            database=db_name,
-            user=db_user,
-            password=db_password,
-            table_name=db_table
-        )
-        source_info = f"БД: {db_host}:{db_port}/{db_name}.{db_table}"
+        logger.info(f"Начинаем загрузку данных из PBF файла: {pbf_path}")
+        
+        # Загружаем данные из PBF файла
+        _dataframe = load_addresses_from_pbf(pbf_path)
         
         if _dataframe is None or _dataframe.empty:
             logger.warning("DataFrame пуст после загрузки")
             raise HTTPException(
                 status_code=500,
-                detail="Не удалось загрузить данные. Проверьте источник данных."
+                detail="Не удалось загрузить данные из PBF файла. Файл может быть пустым или поврежденным."
             )
         
         # Создаём геокодер
         _geocoder = ImprovedGeocoder(_dataframe)
         
         records_count = len(_dataframe)
-        logger.info(f"Успешно загружено {records_count} записей из {source_info}")
+        logger.info(f"Успешно загружено {records_count} записей из {pbf_path}")
         
         return LoadResponse(
             status="success",
-            message=f"Данные успешно загружены из {source_info}",
+            message=f"PBF файл успешно загружен: {pbf_path}",
             records_loaded=records_count
         )
         
@@ -217,25 +208,31 @@ async def geocode(request: GeocodeRequest):
 @app.on_event("startup")
 async def startup_event():
     """
-    Автоматическая загрузка данных при старте сервиса из БД.
+    Автоматическая загрузка данных при старте сервиса из .osm.pbf файла.
     """
     global _geocoder, _dataframe
     
-    # Пробуем загрузить из БД (только если не указан явный запрет)
-    auto_load_db = os.getenv("AUTO_LOAD_DB", "true").lower() == "true"
-    if auto_load_db:
-        logger.info("Попытка автоматической загрузки из БД...")
+    # Пробуем загрузить из PBF файла (только если не указан явный запрет)
+    auto_load_pbf = os.getenv("AUTO_LOAD_PBF", "true").lower() == "true"
+    if auto_load_pbf:
+        default_pbf_path = "/app/data/open_street_map_data.osm.pbf"
+        pbf_path = os.getenv("PBF_PATH", default_pbf_path)
+        
+        logger.info(f"Попытка автоматической загрузки из PBF файла: {pbf_path}...")
         try:
-            _dataframe = load_addresses_from_db()
-            if _dataframe is not None and not _dataframe.empty:
-                _geocoder = ImprovedGeocoder(_dataframe)
-                logger.info(f"Автоматическая загрузка из БД завершена: {len(_dataframe)} записей")
+            if os.path.exists(pbf_path):
+                _dataframe = load_addresses_from_pbf(pbf_path)
+                if _dataframe is not None and not _dataframe.empty:
+                    _geocoder = ImprovedGeocoder(_dataframe)
+                    logger.info(f"Автоматическая загрузка из PBF завершена: {len(_dataframe)} записей")
+                else:
+                    logger.warning("DataFrame пуст после автоматической загрузки из PBF")
             else:
-                logger.warning("DataFrame пуст после автоматической загрузки из БД")
+                logger.warning(f"PBF файл не найден: {pbf_path}. Используйте /load для загрузки вручную.")
         except Exception as e:
-            logger.warning(f"Не удалось автоматически загрузить из БД: {e}. Используйте /load для загрузки вручную.")
+            logger.warning(f"Не удалось автоматически загрузить из PBF: {e}. Используйте /load для загрузки вручную.")
     else:
-        logger.info("Автоматическая загрузка из БД отключена. Используйте /load для загрузки вручную.")
+        logger.info("Автоматическая загрузка из PBF отключена. Используйте /load для загрузки вручную.")
 
 
 if __name__ == "__main__":

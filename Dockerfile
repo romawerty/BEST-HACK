@@ -1,11 +1,6 @@
-# Базовый образ Python
-FROM python:3.10-slim
-
-# Установка системных зависимостей для curl (healthcheck)
-RUN apt-get update && \
-    apt-get install -y \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
+# Используем стандартный образ Python (не slim), который содержит больше библиотек
+# python:3.10 уже включает libexpat1, что необходимо для osmium
+FROM python:3.10
 
 # Установка рабочей директории
 WORKDIR /app
